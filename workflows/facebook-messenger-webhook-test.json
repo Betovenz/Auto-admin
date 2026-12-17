@@ -1,0 +1,183 @@
+{
+  "id": "facebook-messenger-webhook-test",
+  "name": "Facebook Messenger Webhook - Test",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "facebook-messenger",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1b6fbd75-0a4d-4c64-8d7f-c0d30c58a7b0",
+      "name": "Verify Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [0, 0],
+      "webhookId": "fb-messenger-verify"
+    },
+    {
+      "parameters": {
+        "jsCode": "const query = $json.query ?? {};\n\nif (query['hub.mode'] !== 'subscribe' || query['hub.verify_token'] !== $env.FACEBOOK_VERIFY_TOKEN) {\n  throw new Error('Invalid Facebook webhook verification request');\n}\n\nreturn [{ json: { challenge: String(query['hub.challenge'] ?? '') } }];"
+      },
+      "id": "c1c4e1c9-0d78-4162-bdac-64d6112c2f7d",
+      "name": "Validate Verify Token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.challenge }}",
+        "options": {}
+      },
+      "id": "20ac71db-ffaf-41dc-8c99-1b36ec0e0b7c",
+      "name": "Return Challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "facebook-messenger",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "71dfa8c1-7592-4768-824d-a2e21569bb12",
+      "name": "Receive Messenger Event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [0, 240],
+      "webhookId": "fb-messenger-events"
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = $input.first().json.body ?? {};\nconst systemPrompt = 'คุณคือผู้ช่วยแอดมินอัตโนมัติฝ่ายขายบ้านของบริษัทสมมติ ตอบภาษาไทยอย่างสุภาพ เป็นมิตร และกระชับ ถามครั้งละหนึ่งคำถาม ห้ามอ้างว่าเป็นมนุษย์ และห้ามสร้างข้อมูลที่ไม่มีในรายการ บ้านสมมติที่มี: (1) บ้านสวนสุขใจ ราคา 3.49 ล้านบาท ทำเลบางนา 3 ห้องนอน 2 ห้องน้ำ 2 ที่จอดรถ (2) บ้านริมคลอง ราคา 4.90 ล้านบาท ทำเลรังสิต 4 ห้องนอน 3 ห้องน้ำ 2 ที่จอดรถ (3) ทาวน์โฮมอบอุ่น ราคา 2.59 ล้านบาท ทำเลลาดกระบัง 2 ห้องนอน 2 ห้องน้ำ 1 ที่จอดรถ หากลูกค้าต้องการต่อรองราคา นัดชม จอง ชำระเงิน ขอสินเชื่อ สอบถามกฎหมาย ร้องเรียน หรือขอคุยกับเจ้าหน้าที่ ให้ตั้ง handoff เป็น true ห้ามรับประกันสินเชื่อหรือผลตอบแทน ตอบเป็น JSON เท่านั้นตามโครงสร้างที่กำหนด';\nconst output = [];\nconst state = $getWorkflowStaticData('global');\nstate.adminSessions ??= {};\nconst now = Date.now();\nconst sessionTtlMs = 24 * 60 * 60 * 1000;\n\nfor (const [senderId, expiresAt] of Object.entries(state.adminSessions)) {\n  if (expiresAt <= now) delete state.adminSessions[senderId];\n}\n\nfor (const entry of payload.entry ?? []) {\n  for (const event of entry.messaging ?? []) {\n    const senderId = event.sender?.id;\n    const text = event.message?.text?.trim();\n\n    if (!senderId || !text || event.message?.is_echo) continue;\n\n    const senderKey = String(senderId);\n    const activatesAdmin = text.includes('ติดต่อ') || text.includes('สนใจ');\n    if (activatesAdmin) state.adminSessions[senderKey] = now + sessionTtlMs;\n\n    const adminModeActive = (state.adminSessions[senderKey] ?? 0) > now;\n    if (!adminModeActive) continue;\n\n    output.push({\n      json: {\n        sender_id: senderKey,\n        customer_message: text,\n        message_id: event.message?.mid ?? '',\n        admin_mode: true,\n        admin_mode_expires_at: state.adminSessions[senderKey],\n        system_prompt: systemPrompt\n      }\n    });\n  }\n}\n\nreturn output;"
+      },
+      "id": "452994fb-095d-4bc9-9220-78dc8f05f85c",
+      "name": "Extract Incoming Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 240]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{$env.GEMINI_MODEL}}:generateContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{$env.GEMINI_API_KEY}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ system_instruction: { parts: [{ text: $json.system_prompt }] }, contents: [{ role: 'user', parts: [{ text: $json.customer_message }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json', responseSchema: { type: 'OBJECT', properties: { reply: { type: 'STRING' }, intent: { type: 'STRING', enum: ['property_inquiry', 'viewing_request', 'financing', 'complaint', 'other'] }, lead_temperature: { type: 'STRING', enum: ['cold', 'warm', 'hot'] }, handoff: { type: 'BOOLEAN' }, handoff_reason: { type: 'STRING' }, collected: { type: 'OBJECT', properties: { purpose: { type: 'STRING' }, location: { type: 'STRING' }, budget: { type: 'STRING' }, bedrooms: { type: 'STRING' }, move_in: { type: 'STRING' }, financing: { type: 'STRING' } }, required: ['purpose', 'location', 'budget', 'bedrooms', 'move_in', 'financing'] } }, required: ['reply', 'intent', 'lead_temperature', 'handoff', 'handoff_reason', 'collected'] } } }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "d72ed553-cf90-4232-949d-cc8b54c2f45d",
+      "name": "Ask Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 240]
+    },
+    {
+      "parameters": {
+        "jsCode": "const parts = $json.candidates?.[0]?.content?.parts ?? [];\nconst text = parts.map((part) => part.text ?? '').join('').trim();\n\nif (!text) throw new Error('Gemini returned no text response');\n\nconst cleaned = text.replace(/^```json\\s*/i, '').replace(/\\s*```$/i, '');\nlet parsed;\n\ntry {\n  parsed = JSON.parse(cleaned);\n} catch (error) {\n  parsed = {\n    reply: 'ขออภัยค่ะ ระบบกำลังขัดข้อง กรุณารอสักครู่หรือฝากเบอร์ติดต่อไว้ให้เจ้าหน้าที่ติดต่อกลับค่ะ',\n    intent: 'other',\n    lead_temperature: 'cold',\n    handoff: true,\n    handoff_reason: 'AI response was not valid JSON',\n    collected: {}\n  };\n}\n\nconst incoming = $('Extract Incoming Message').item.json;\nreturn [{ json: { ...parsed, sender_id: incoming.sender_id, customer_message: incoming.customer_message, model_used: $json.modelVersion ?? 'unknown', token_usage: $json.usageMetadata ?? {} } }];"
+      },
+      "id": "0b40ec02-3964-4365-9f4f-6d996bdb8441",
+      "name": "Parse Sales Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [760, 240]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/{{$env.FACEBOOK_PAGE_ID}}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.FACEBOOK_PAGE_ACCESS_TOKEN}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ recipient: { id: $json.sender_id }, messaging_type: 'RESPONSE', message: { text: $json.reply } }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "80d5f89f-08cd-436d-ae34-b560868d6a58",
+      "name": "Reply on Messenger",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1020, 240]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Verify Webhook": {
+      "main": [[{
+        "node": "Validate Verify Token",
+        "type": "main",
+        "index": 0
+      }]]
+    },
+    "Validate Verify Token": {
+      "main": [[{
+        "node": "Return Challenge",
+        "type": "main",
+        "index": 0
+      }]]
+    },
+    "Receive Messenger Event": {
+      "main": [[{
+        "node": "Extract Incoming Message",
+        "type": "main",
+        "index": 0
+      }]]
+    },
+    "Extract Incoming Message": {
+      "main": [[{
+        "node": "Ask Gemini",
+        "type": "main",
+        "index": 0
+      }]]
+    },
+    "Ask Gemini": {
+      "main": [[{
+        "node": "Parse Sales Reply",
+        "type": "main",
+        "index": 0
+      }]]
+    },
+    "Parse Sales Reply": {
+      "main": [[{
+        "node": "Reply on Messenger",
+        "type": "main",
+        "index": 0
+      }]]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

@@ -1,0 +1,134 @@
+{
+  "id": "gemini-sales-admin-local-test",
+  "name": "Gemini Sales Admin - Local Test",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "91dc9ea4-ae8b-4da4-94f7-3f4d32f74c42",
+      "name": "Run Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d50603c7-c795-4fa1-a122-cf2bce2fd45e",
+              "name": "customer_message",
+              "value": "สนใจบ้านสำหรับครอบครัว งบไม่เกิน 4 ล้านบาท อยากได้ 3 ห้องนอนค่ะ",
+              "type": "string"
+            },
+            {
+              "id": "a7cb5bea-96b3-4ae7-bbb1-a5e27155eb9a",
+              "name": "system_prompt",
+              "value": "คุณคือผู้ช่วยแอดมินอัตโนมัติฝ่ายขายบ้านของบริษัทสมมติ ตอบภาษาไทยอย่างสุภาพ เป็นมิตร และกระชับ ถามครั้งละหนึ่งคำถาม ห้ามอ้างว่าเป็นมนุษย์ และห้ามสร้างข้อมูลที่ไม่มีในรายการ บ้านสมมติที่มี: (1) บ้านสวนสุขใจ ราคา 3.49 ล้านบาท ทำเลบางนา 3 ห้องนอน 2 ห้องน้ำ 2 ที่จอดรถ (2) บ้านริมคลอง ราคา 4.90 ล้านบาท ทำเลรังสิต 4 ห้องนอน 3 ห้องน้ำ 2 ที่จอดรถ (3) ทาวน์โฮมอบอุ่น ราคา 2.59 ล้านบาท ทำเลลาดกระบัง 2 ห้องนอน 2 ห้องน้ำ 1 ที่จอดรถ หากลูกค้าต้องการต่อรองราคา นัดชม จอง ชำระเงิน ขอสินเชื่อ สอบถามกฎหมาย ร้องเรียน หรือขอคุยกับเจ้าหน้าที่ ให้ตั้ง handoff เป็น true ห้ามรับประกันสินเชื่อหรือผลตอบแทน ตอบเป็น JSON เท่านั้นตามโครงสร้าง: {\"reply\":\"ข้อความตอบลูกค้า\",\"intent\":\"property_inquiry|viewing_request|financing|complaint|other\",\"lead_temperature\":\"cold|warm|hot\",\"handoff\":false,\"handoff_reason\":\"\",\"collected\":{\"purpose\":\"\",\"location\":\"\",\"budget\":\"\",\"bedrooms\":\"\",\"move_in\":\"\",\"financing\":\"\"}}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "14376914-7c2e-4385-ac9b-663b152ae2b4",
+      "name": "Test Customer Message",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{$env.GEMINI_MODEL}}:generateContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{$env.GEMINI_API_KEY}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ system_instruction: { parts: [{ text: $json.system_prompt }] }, contents: [{ role: 'user', parts: [{ text: $json.customer_message }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json', responseSchema: { type: 'OBJECT', properties: { reply: { type: 'STRING' }, intent: { type: 'STRING', enum: ['property_inquiry', 'viewing_request', 'financing', 'complaint', 'other'] }, lead_temperature: { type: 'STRING', enum: ['cold', 'warm', 'hot'] }, handoff: { type: 'BOOLEAN' }, handoff_reason: { type: 'STRING' }, collected: { type: 'OBJECT', properties: { purpose: { type: 'STRING' }, location: { type: 'STRING' }, budget: { type: 'STRING' }, bedrooms: { type: 'STRING' }, move_in: { type: 'STRING' }, financing: { type: 'STRING' } }, required: ['purpose', 'location', 'budget', 'bedrooms', 'move_in', 'financing'] } }, required: ['reply', 'intent', 'lead_temperature', 'handoff', 'handoff_reason', 'collected'] } } }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "0d57e77a-3ad8-45c8-8c0e-f06090755ce5",
+      "name": "Ask Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        500,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const parts = $json.candidates?.[0]?.content?.parts ?? [];\nconst text = parts.map((part) => part.text ?? '').join('').trim();\n\nif (!text) {\n  throw new Error('Gemini returned no text response');\n}\n\nconst cleaned = text.replace(/^```json\\s*/i, '').replace(/\\s*```$/i, '');\nlet parsed;\n\ntry {\n  parsed = JSON.parse(cleaned);\n} catch (error) {\n  parsed = {\n    reply: text,\n    intent: 'other',\n    lead_temperature: 'cold',\n    handoff: true,\n    handoff_reason: 'AI response was not valid JSON',\n    collected: {}\n  };\n}\n\nreturn [{\n  json: {\n    ...parsed,\n    model_used: $json.modelVersion ?? 'unknown',\n    token_usage: $json.usageMetadata ?? {}\n  }\n}];"
+      },
+      "id": "893b2e21-7c00-4173-a09f-955c9a19d19f",
+      "name": "Parse Sales Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        760,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Run Test": {
+      "main": [
+        [
+          {
+            "node": "Test Customer Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Customer Message": {
+      "main": [
+        [
+          {
+            "node": "Ask Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Gemini": {
+      "main": [
+        [
+          {
+            "node": "Parse Sales Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "a914716d-50a1-4fc6-bdba-438b77d74f92",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}
